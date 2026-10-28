@@ -1,5 +1,5 @@
 #define AppName "Widno"
-#define AppVersion "1.0.2"
+#define AppVersion "1.0.3"
 #define AppPublisher "Xander-Lein"
 #define AppURL "https://github.com/Xander-Lein/widno"
 #define AppExeName "widno.exe"
@@ -35,7 +35,7 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Messages]
 FinishedHeadingLabel=Widno installation completed
-FinishedLabel=Open with Widno was added to the context menu for supported images, archives and folders. Widno does not change your default Windows applications. To choose Widno as the default app, use Windows Settings > Apps > Default apps.
+FinishedLabel=Choose optional actions below. Widno does not change your default Windows applications.
 
 [Files]
 Source: "..\target\release\widno.exe"; DestDir: "{app}"; Flags: ignoreversion
@@ -47,8 +47,48 @@ Source: "..\scripts\register-file-associations.ps1"; DestDir: "{app}\scripts"; F
 Name: "{autoprograms}\Widno"; Filename: "{app}\{#AppExeName}"
 
 [Run]
-Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\scripts\register-file-associations.ps1"" -Binary ""{app}\{#AppExeName}"""; Flags: runhidden waituntilterminated
-Filename: "{app}\{#AppExeName}"; Description: "Launch Widno"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\{#AppExeName}"; Description: "Launch Widno"; Flags: unchecked postinstall nowait skipifsilent
+Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\scripts\register-file-associations.ps1"" -Binary ""{app}\{#AppExeName}"""; Description: "Add Open with Widno"; Flags: postinstall runhidden waituntilterminated skipifsilent
 
 [UninstallRun]
 Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\scripts\register-file-associations.ps1"" -Binary ""{app}\{#AppExeName}"" -Unregister"; Flags: runhidden waituntilterminated; RunOnceId: "WidnoContextMenuCleanup"
+
+[Code]
+var
+  DefaultAppsLabel: TNewStaticText;
+  DefaultAppsButton: TNewButton;
+
+procedure DefaultAppsButtonClick(Sender: TObject);
+var
+  ErrorCode: Integer;
+begin
+  ShellExec('open', 'ms-settings:defaultapps', '', '', SW_SHOWNORMAL, ewNoWait, ErrorCode);
+end;
+
+procedure CurPageChanged(CurPageID: Integer);
+begin
+  if CurPageID = wpFinished then
+  begin
+    DefaultAppsLabel := TNewStaticText.Create(WizardForm);
+    DefaultAppsLabel.Parent := WizardForm.FinishedPage;
+    DefaultAppsLabel.Caption := 'Use Widno by default:';
+    DefaultAppsLabel.AutoSize := False;
+    DefaultAppsLabel.WordWrap := True;
+
+    DefaultAppsButton := TNewButton.Create(WizardForm);
+    DefaultAppsButton.Parent := WizardForm.FinishedPage;
+    DefaultAppsButton.Caption := 'Windows Default Apps settings';
+    DefaultAppsButton.Width := ScaleX(300);
+    DefaultAppsButton.Height := ScaleY(24);
+    DefaultAppsButton.Left := WizardForm.FinishedLabel.Left;
+    DefaultAppsButton.OnClick := @DefaultAppsButtonClick;
+
+    DefaultAppsLabel.Left := WizardForm.FinishedLabel.Left;
+    DefaultAppsLabel.Top := WizardForm.RunList.Top +
+      WizardForm.RunList.MinItemHeight * 2 + ScaleY(8);
+    DefaultAppsLabel.Width := DefaultAppsButton.Width;
+    DefaultAppsLabel.Height := ScaleY(18);
+    DefaultAppsButton.Top := DefaultAppsLabel.Top + DefaultAppsLabel.Height +
+      ScaleY(8);
+  end;
+end;

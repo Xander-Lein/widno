@@ -18,7 +18,7 @@ use widno::{
     archive,
     cache::{ImageCache, DEFAULT_CAPACITY},
     media,
-    metadata::{format_metadata, HEADER_HEIGHT},
+    metadata::{format_metadata, metadata_color, HEADER_HEIGHT},
     viewer::{
         is_supported_image_path, load_archive_entry_async_with_prepared_texture_and_cancel,
         load_elapsed_ms, load_image_async_with_prepared_texture_and_cancel, load_pdf_page_async,
@@ -270,6 +270,16 @@ impl WidnoApp {
         self.request_image_with_password(path, None);
     }
 
+    fn reset_view_for_navigation(&mut self) {
+        let (pan, zoom) = reset_view();
+        self.pan = Vec2::new(pan.0, pan.1);
+        self.zoom = zoom;
+        self.viewport_scale = 1.0;
+        self.fit_to_window = true;
+        self.drag_start_pan = Vec2::ZERO;
+        self.drag_start_pointer = None;
+    }
+
     fn cancel_loading(&mut self) {
         if let Some(token) = self.loading_cancel.take() {
             token.store(true, Ordering::Relaxed);
@@ -292,6 +302,7 @@ impl WidnoApp {
 
     fn request_image_with_password(&mut self, path: PathBuf, password: Option<String>) {
         self.cancel_inflight();
+        self.reset_view_for_navigation();
         if archive::archive_kind(&path).is_some() {
             self.archive_path = Some(path.clone());
             self.archive_entries.clear();
@@ -369,6 +380,7 @@ impl WidnoApp {
 
     fn request_archive_entry(&mut self, index: usize) {
         self.cancel_inflight();
+        self.reset_view_for_navigation();
         let (Some(path), Some(entry)) = (
             self.archive_path.clone(),
             self.archive_entries.get(index).cloned(),
@@ -409,6 +421,7 @@ impl WidnoApp {
 
     fn request_pdf_page(&mut self, path: PathBuf, page: usize) {
         self.cancel_inflight();
+        self.reset_view_for_navigation();
         self.error = None;
         self.exif_loading = None;
         self.cache_key = None;
@@ -942,6 +955,10 @@ impl App for WidnoApp {
                     egui::Sense::hover(),
                 );
                 let font = egui::FontId::proportional(12.0);
+                let (metadata_red, metadata_green, metadata_blue) =
+                    metadata_color(self.loading.is_some());
+                let metadata_color =
+                    egui::Color32::from_rgb(metadata_red, metadata_green, metadata_blue);
                 let left_header = egui::Rect::from_min_max(
                     header_rect.min,
                     egui::pos2(header_rect.center().x, header_rect.max.y),
@@ -955,7 +972,7 @@ impl App for WidnoApp {
                     egui::Align2::LEFT_TOP,
                     self.metadata_text(),
                     font.clone(),
-                    egui::Color32::LIGHT_GREEN,
+                    metadata_color,
                 );
                 if self.loading.is_some() {
                     ui.painter().text(
@@ -976,7 +993,7 @@ impl App for WidnoApp {
                         egui::Align2::RIGHT_TOP,
                         path,
                         font,
-                        egui::Color32::LIGHT_GREEN,
+                        metadata_color,
                     );
                 }
 
