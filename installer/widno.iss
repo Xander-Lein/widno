@@ -1,5 +1,5 @@
 #define AppName "Widno"
-#define AppVersion "1.0.3"
+#define AppVersion "1.0.4"
 #define AppPublisher "Xander-Lein"
 #define AppURL "https://github.com/Xander-Lein/widno"
 #define AppExeName "widno.exe"
