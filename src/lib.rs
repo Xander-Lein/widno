@@ -322,6 +322,29 @@ mod tests {
     }
 
     #[test]
+    fn restoring_from_maximized_preserves_cursor_anchor() {
+        let maximized = Rect::new(0, 0, 1920, 1080);
+        let restored = Rect::new(400, 300, 1200, 900);
+        assert_eq!(
+            crate::window::drag_restore_position((960, 10), maximized, restored),
+            (560, 4)
+        );
+    }
+
+    #[test]
+    fn metadata_header_starts_native_window_drag() {
+        let source = std::fs::read_to_string(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("src")
+                .join("main.rs"),
+        )
+        .expect("main source");
+        assert!(source.contains("egui::Sense::drag()"));
+        assert!(source.contains("restore_widno_window_for_drag();"));
+        assert!(source.contains("egui::ViewportCommand::StartDrag"));
+    }
+
+    #[test]
     fn image_cache_keeps_only_the_configured_number_of_entries() {
         let mut cache = ImageCache::new(1);
         let first = Arc::new(image::DynamicImage::new_rgb8(2, 2));

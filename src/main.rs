@@ -25,7 +25,7 @@ use widno::{
         next_index, pan_for_drag, pan_for_resize_scale, reset_view, resize_scale_factor,
         texture_cache_key, zoom_pan_for_cursor, zoom_step, LoadedImage, ViewerError,
     },
-    window::{mark_native_maximized, native_snap_style},
+    window::{drag_restore_position, mark_native_maximized, native_snap_style, Rect, WS_MAXIMIZE},
 };
 
 type ExifResult = Result<Vec<(String, String)>, String>;
@@ -76,6 +76,59 @@ fn maximize_widno_window() {
         focus_widno_window(hwnd);
     }
 }
+
+#[cfg(windows)]
+fn restore_widno_window_for_drag() {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetCursorPos, GetWindowLongPtrW, GetWindowRect, IsZoomed, SetWindowLongPtrW, SetWindowPos,
+        ShowWindow, GWL_STYLE, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SW_RESTORE,
+    };
+
+    let hwnd = widno_window_handle();
+    if !hwnd.is_null() && unsafe { IsZoomed(hwnd) != 0 } {
+        let mut maximized_rect = windows_sys::Win32::Foundation::RECT::default();
+        let mut cursor = windows_sys::Win32::Foundation::POINT::default();
+        unsafe {
+            GetWindowRect(hwnd, &mut maximized_rect);
+            GetCursorPos(&mut cursor);
+            ShowWindow(hwnd, SW_RESTORE);
+            let style = GetWindowLongPtrW(hwnd, GWL_STYLE) as u32;
+            SetWindowLongPtrW(hwnd, GWL_STYLE, (style & !WS_MAXIMIZE) as isize);
+        }
+        let mut restored_rect = windows_sys::Win32::Foundation::RECT::default();
+        unsafe {
+            if GetWindowRect(hwnd, &mut restored_rect) != 0 {
+                let (left, top) = drag_restore_position(
+                    (cursor.x, cursor.y),
+                    Rect::new(
+                        maximized_rect.left,
+                        maximized_rect.top,
+                        maximized_rect.right,
+                        maximized_rect.bottom,
+                    ),
+                    Rect::new(
+                        restored_rect.left,
+                        restored_rect.top,
+                        restored_rect.right,
+                        restored_rect.bottom,
+                    ),
+                );
+                SetWindowPos(
+                    hwnd,
+                    std::ptr::null_mut(),
+                    left,
+                    top,
+                    0,
+                    0,
+                    SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+                );
+            }
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn restore_widno_window_for_drag() {}
 
 #[cfg(windows)]
 fn sync_native_maximized_placement(hwnd: windows_sys::Win32::Foundation::HWND) {
@@ -950,10 +1003,14 @@ impl App for WidnoApp {
         egui::CentralPanel::default()
             .frame(egui::Frame::none().fill(egui::Color32::BLACK))
             .show(ctx, |ui| {
-                let (header_rect, _) = ui.allocate_exact_size(
+                let (header_rect, header_response) = ui.allocate_exact_size(
                     Vec2::new(ui.available_width(), HEADER_HEIGHT),
-                    egui::Sense::hover(),
+                    egui::Sense::drag(),
                 );
+                if header_response.drag_started() {
+                    restore_widno_window_for_drag();
+                    ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
+                }
                 let font = egui::FontId::proportional(12.0);
                 let (metadata_red, metadata_green, metadata_blue) =
                     metadata_color(self.loading.is_some());
