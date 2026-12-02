@@ -51,6 +51,20 @@ pub const fn is_fullscreen(current: Rect, work: Rect) -> bool {
         && current.bottom == work.bottom
 }
 
+pub fn drag_restore_position(cursor: (i32, i32), maximized: Rect, restored: Rect) -> (i32, i32) {
+    let maximized_width = maximized.width().max(1) as f64;
+    let maximized_height = (maximized.bottom - maximized.top).max(1) as f64;
+    let horizontal_anchor = (cursor.0 - maximized.left) as f64 / maximized_width;
+    let vertical_anchor = (cursor.1 - maximized.top) as f64 / maximized_height;
+    let restored_width = restored.width() as f64;
+    let restored_height = (restored.bottom - restored.top) as f64;
+
+    (
+        cursor.0 - (restored_width * horizontal_anchor).round() as i32,
+        cursor.1 - (restored_height * vertical_anchor).round() as i32,
+    )
+}
+
 pub const WS_CAPTION: u32 = 0x00C00000;
 pub const WS_SYSMENU: u32 = 0x00080000;
 pub const WS_THICKFRAME: u32 = 0x00040000;

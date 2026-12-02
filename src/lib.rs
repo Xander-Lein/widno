@@ -17,7 +17,7 @@ mod tests {
 
     use crate::cache::ImageCache;
     use crate::formats::context_extensions;
-    use crate::metadata::{format_metadata, HEADER_HEIGHT};
+    use crate::metadata::{format_metadata, metadata_color, HEADER_HEIGHT};
     use crate::viewer::{
         is_supported_image_path, next_index, pan_for_drag, pan_for_resize, pan_for_resize_scale,
         reset_view, resize_scale_factor, texture_cache_key, zoom_pan_for_cursor, zoom_step,
@@ -117,7 +117,7 @@ mod tests {
     }
 
     #[test]
-    fn installer_has_no_additional_tasks_page_and_explains_associations() {
+    fn installer_places_postinstall_actions_on_finished_page() {
         let installer = std::fs::read_to_string(
             Path::new(env!("CARGO_MANIFEST_DIR"))
                 .join("installer")
@@ -125,6 +125,27 @@ mod tests {
         )
         .expect("installer script");
         assert!(!installer.contains("[Tasks]"));
+        assert!(installer
+            .contains("Description: \"Add Open with Widno\"; Flags: postinstall runhidden"));
+        assert!(installer.contains("Description: \"Launch Widno\"; Flags: unchecked postinstall"));
+        assert!(installer.contains("[Code]"));
+        assert!(installer.contains("Caption := 'Use Widno by default:'"));
+        assert!(installer.contains("DefaultAppsLabel.Left := WizardForm.FinishedLabel.Left"));
+        assert!(installer.contains("DefaultAppsLabel.Top := WizardForm.RunList.Top +"));
+        assert!(installer.contains("WizardForm.RunList.MinItemHeight * 2 + ScaleY(8)"));
+        assert!(installer.contains("DefaultAppsButton.Top := DefaultAppsLabel.Top +"));
+        assert!(installer.contains("DefaultAppsLabel.Height +"));
+        assert!(installer.contains("Caption := 'Windows Default Apps settings'"));
+        assert!(installer.contains("ShellExec('open', 'ms-settings:defaultapps'"));
+        assert!(!installer.contains("Filename: \"ms-settings:defaultapps\""));
+        let label_top = installer.find("DefaultAppsLabel.Top :=").unwrap();
+        let button_top = installer.find("DefaultAppsButton.Top :=").unwrap();
+        assert!(label_top < button_top);
+        let launch = installer.find("Description: \"Launch Widno\"").unwrap();
+        let context_menu = installer
+            .find("Description: \"Add Open with Widno\"")
+            .unwrap();
+        assert!(launch < context_menu);
         assert!(installer.contains("[Messages]"));
         assert!(installer.contains("FinishedLabel="));
         assert!(installer.contains("Open with Widno"));
@@ -144,6 +165,8 @@ mod tests {
         assert!(script.contains("widno-load-times.csv"));
         assert!(script.contains("Split-Path"));
         assert!(script.contains("$Runs"));
+        assert!(script.contains("function Get-Percentile"));
+        assert!(script.contains("P95Ms"));
     }
 
     #[test]
@@ -155,6 +178,20 @@ mod tests {
         )
         .expect("first-load benchmark script");
         assert!(script.contains("ArgumentList @(\"`\"$resolvedPath`\"\")"));
+    }
+
+    #[test]
+    fn navigation_benchmark_sends_key_after_first_load() {
+        let script = std::fs::read_to_string(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("scripts")
+                .join("benchmark-navigation.ps1"),
+        )
+        .expect("navigation benchmark script");
+        assert!(script.contains("WIDNO_LOAD_TIMING"));
+        assert!(script.contains("AppActivate"));
+        assert!(script.contains("SendKeys"));
+        assert!(script.contains("P95Ms"));
     }
 
     #[test]
@@ -290,8 +327,37 @@ mod tests {
     }
 
     #[test]
+    fn metadata_colors_are_distinguishable_for_loading_and_ready_states() {
+        assert_eq!(metadata_color(true), (240, 228, 66));
+        assert_eq!(metadata_color(false), (0, 158, 115));
+    }
+
+    #[test]
     fn header_height_is_reserved_independently_of_loading_state() {
         assert_eq!(HEADER_HEIGHT, 20.0);
+    }
+
+    #[test]
+    fn restoring_from_maximized_preserves_cursor_anchor() {
+        let maximized = Rect::new(0, 0, 1920, 1080);
+        let restored = Rect::new(400, 300, 1200, 900);
+        assert_eq!(
+            crate::window::drag_restore_position((960, 10), maximized, restored),
+            (560, 4)
+        );
+    }
+
+    #[test]
+    fn metadata_header_starts_native_window_drag() {
+        let source = std::fs::read_to_string(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("src")
+                .join("main.rs"),
+        )
+        .expect("main source");
+        assert!(source.contains("egui::Sense::drag()"));
+        assert!(source.contains("restore_widno_window_for_drag();"));
+        assert!(source.contains("egui::ViewportCommand::StartDrag"));
     }
 
     #[test]
@@ -311,6 +377,16 @@ mod tests {
                 .dimensions(),
             (3, 3)
         );
+    }
+
+    #[test]
+    fn image_cache_can_check_presence_without_loading_an_image() {
+        let mut cache = ImageCache::new(2);
+        let image = Arc::new(image::DynamicImage::new_rgb8(2, 2));
+        cache.insert("cached.jpg".into(), image);
+
+        assert!(cache.contains(Path::new("cached.jpg")));
+        assert!(!cache.contains(Path::new("missing.jpg")));
     }
 
     #[test]
@@ -539,6 +615,20 @@ mod tests {
         assert!(source.contains("pending_load_timing: Option<PathBuf>"));
         assert!(source.contains("self.pending_load_timing.take()"));
         assert!(source.contains("self.pending_load_timing = Some(timing_source)"));
+    }
+
+    #[test]
+    fn navigation_paths_reset_view_state_before_loading() {
+        let source = std::fs::read_to_string(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("src")
+                .join("main.rs"),
+        )
+        .expect("main source");
+        assert_eq!(
+            source.matches("self.reset_view_for_navigation();").count(),
+            3
+        );
     }
 
     #[test]

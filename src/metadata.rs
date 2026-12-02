@@ -1,5 +1,13 @@
 pub const HEADER_HEIGHT: f32 = 20.0;
 
+pub fn metadata_color(loading: bool) -> (u8, u8, u8) {
+    if loading {
+        (240, 228, 66)
+    } else {
+        (0, 158, 115)
+    }
+}
+
 pub fn format_metadata(dimensions: (u32, u32), bytes: u64, position: &str, zoom: f32) -> String {
     format!(
         "{}×{}  |  {}  |  {}  |  zoom {:.0}%",

@@ -1,0 +1,10 @@
+Widno
+Copyright 2026 Xander-Lein
+
+Widno is an independent Rust implementation. Towavue was used as a
+performance and UX reference; no Towavue source code is redistributed
+in this project.
+
+Third-party Rust dependencies retain their respective copyright and
+license notices. Their license information is available from Cargo's
+dependency metadata and the crates.io registry.

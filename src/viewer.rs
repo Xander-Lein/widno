@@ -10,6 +10,7 @@ use std::{
 };
 
 use image::{DynamicImage, ImageReader};
+use jpeg_decoder::{Decoder, PixelFormat};
 use thiserror::Error;
 
 use crate::{archive, media};
@@ -17,6 +18,8 @@ use crate::{archive, media};
 const MAX_IMAGE_PIXELS: u64 = 100_000_000;
 const MAX_IMAGE_FILE_BYTES: u64 = 512 * 1024 * 1024;
 const MAX_PREPARED_TEXTURE_BYTES: u64 = 512 * 1024 * 1024;
+const DEFAULT_PREVIEW_VIEWPORT: (u32, u32) = (1920, 1080);
+const MAX_PREVIEW_DIMENSION: u32 = 320;
 
 pub type CancellationToken = Arc<AtomicBool>;
 
@@ -249,6 +252,229 @@ pub fn load_image(path: impl Into<PathBuf>) -> Result<LoadedImage, ViewerError> 
         archive_entry: None,
         archive_entries: None,
     })
+}
+
+pub fn load_image_preview_async(
+    path: PathBuf,
+    viewport: (u32, u32),
+) -> Receiver<Result<LoadedImage, ViewerError>> {
+    let (sender, receiver) = mpsc::channel();
+    thread::spawn(move || {
+        let viewport = if viewport.0 == 0 || viewport.1 == 0 {
+            DEFAULT_PREVIEW_VIEWPORT
+        } else {
+            viewport
+        };
+        let viewport = (
+            viewport.0.min(MAX_PREVIEW_DIMENSION),
+            viewport.1.min(MAX_PREVIEW_DIMENSION),
+        );
+        let _guard = decode_lock().lock().expect("decode lock poisoned");
+        let result = load_wic_preview(&path, viewport)
+            .or_else(|| load_jpeg_preview(&path, viewport))
+            .unwrap_or_else(|| {
+                load_image(&path).map(|mut loaded| {
+                    let (width, height) = (loaded.image.width(), loaded.image.height());
+                    if width > viewport.0 || height > viewport.1 {
+                        let preview = loaded.image.resize(
+                            viewport.0,
+                            viewport.1,
+                            image::imageops::FilterType::Triangle,
+                        );
+                        loaded.image = Arc::new(preview);
+                    }
+                    loaded
+                })
+            });
+        let _ = sender.send(result);
+    });
+    receiver
+}
+
+#[cfg(windows)]
+fn load_wic_preview(path: &Path, viewport: (u32, u32)) -> Option<Result<LoadedImage, ViewerError>> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows::{
+        core::{Interface, PCWSTR},
+        Win32::{
+            Foundation::GENERIC_READ,
+            Graphics::Imaging::{
+                CLSID_WICImagingFactory, GUID_WICPixelFormat32bppBGRA, IWICBitmapSourceTransform,
+                WICBitmapTransformRotate0, WICDecodeMetadataCacheOnDemand,
+            },
+            System::Com::{
+                CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_INPROC_SERVER,
+                COINIT_MULTITHREADED,
+            },
+        },
+    };
+
+    if !matches!(
+        path.extension()
+            .and_then(|extension| extension.to_str())
+            .map(|extension| extension.to_ascii_lowercase())
+            .as_deref(),
+        Some("jpg" | "jpeg" | "jpe")
+    ) {
+        return None;
+    }
+
+    let initialized = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_ok();
+    if !initialized {
+        return None;
+    }
+
+    let result = (|| {
+        let wide_path: Vec<u16> = path
+            .as_os_str()
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect();
+        let factory = unsafe {
+            CoCreateInstance::<_, windows::Win32::Graphics::Imaging::IWICImagingFactory>(
+                &CLSID_WICImagingFactory,
+                None,
+                CLSCTX_INPROC_SERVER,
+            )
+        }
+        .ok()?;
+        let decoder = unsafe {
+            factory.CreateDecoderFromFilename(
+                PCWSTR(wide_path.as_ptr()),
+                None,
+                GENERIC_READ,
+                WICDecodeMetadataCacheOnDemand,
+            )
+        }
+        .ok()?;
+        let frame = unsafe { decoder.GetFrame(0) }.ok()?;
+        let transform: IWICBitmapSourceTransform = frame.cast().ok()?;
+        let mut width = viewport.0;
+        let mut height = viewport.1;
+        unsafe { transform.GetClosestSize(&mut width, &mut height) }.ok()?;
+        if width == 0 || height == 0 {
+            return None;
+        }
+        let stride = width.checked_mul(4)?;
+        let byte_count = usize::try_from(stride.checked_mul(height)?).ok()?;
+        if u64::try_from(byte_count).ok()? > MAX_PREPARED_TEXTURE_BYTES {
+            return None;
+        }
+        let mut bgra = vec![0; byte_count];
+        unsafe {
+            transform
+                .CopyPixels(
+                    std::ptr::null(),
+                    width,
+                    height,
+                    &GUID_WICPixelFormat32bppBGRA,
+                    WICBitmapTransformRotate0,
+                    stride,
+                    &mut bgra,
+                )
+                .ok()?;
+        }
+        for pixel in bgra.as_chunks_mut::<4>().0 {
+            pixel.swap(0, 2);
+        }
+        let image = image::RgbaImage::from_raw(width, height, bgra)?;
+        Some(Ok(LoadedImage {
+            source: path.to_path_buf(),
+            image: Arc::new(DynamicImage::ImageRgba8(image)),
+            prepared_texture: None,
+            archive_entry: None,
+            archive_entries: None,
+        }))
+    })();
+
+    unsafe { CoUninitialize() };
+    result
+}
+
+#[cfg(not(windows))]
+fn load_wic_preview(
+    _path: &Path,
+    _viewport: (u32, u32),
+) -> Option<Result<LoadedImage, ViewerError>> {
+    None
+}
+
+fn load_jpeg_preview(
+    path: &Path,
+    viewport: (u32, u32),
+) -> Option<Result<LoadedImage, ViewerError>> {
+    if !matches!(
+        path.extension()
+            .and_then(|extension| extension.to_str())
+            .map(|extension| extension.to_ascii_lowercase())
+            .as_deref(),
+        Some("jpg" | "jpeg" | "jpe")
+    ) {
+        return None;
+    }
+
+    let file = match std::fs::File::open(path) {
+        Ok(file) => file,
+        Err(source) => {
+            return Some(Err(ViewerError::Decode {
+                path: path.to_path_buf(),
+                source: image::ImageError::IoError(source),
+            }))
+        }
+    };
+    let mut decoder = Decoder::new(file);
+    if decoder
+        .scale(
+            viewport.0.min(u32::from(u16::MAX)) as u16,
+            viewport.1.min(u32::from(u16::MAX)) as u16,
+        )
+        .is_err()
+    {
+        return None;
+    }
+    let pixels = match decoder.decode() {
+        Ok(pixels) => pixels,
+        Err(error) => return Some(Err(ViewerError::Message(error.to_string()))),
+    };
+    let Some(info) = decoder.info() else {
+        return Some(Err(ViewerError::Message(
+            "JPEG decoder returned no image information".into(),
+        )));
+    };
+    let dimensions = (u32::from(info.width), u32::from(info.height));
+    let image = match info.pixel_format {
+        PixelFormat::RGB24 => image::RgbImage::from_raw(dimensions.0, dimensions.1, pixels)
+            .map(DynamicImage::ImageRgb8),
+        PixelFormat::L8 => image::GrayImage::from_raw(dimensions.0, dimensions.1, pixels)
+            .map(DynamicImage::ImageLuma8),
+        _ => return None,
+    };
+    Some(image.map_or_else(
+        || {
+            Err(ViewerError::Message(
+                "JPEG decoder returned invalid pixel data".into(),
+            ))
+        },
+        |image| {
+            validate_image_size(&image)?;
+            let image = if image.width() > viewport.0 || image.height() > viewport.1 {
+                image.resize(
+                    viewport.0,
+                    viewport.1,
+                    image::imageops::FilterType::Triangle,
+                )
+            } else {
+                image
+            };
+            Ok(LoadedImage {
+                source: path.to_path_buf(),
+                image: Arc::new(image),
+                prepared_texture: None,
+                archive_entry: None,
+                archive_entries: None,
+            })
+        },
+    ))
 }
 
 pub fn load_path(path: impl Into<PathBuf>) -> Result<LoadedImage, ViewerError> {

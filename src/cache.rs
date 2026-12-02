@@ -45,6 +45,10 @@ impl ImageCache {
         Some(image)
     }
 
+    pub fn contains(&self, path: &Path) -> bool {
+        self.entries.iter().any(|(key, _)| key == path)
+    }
+
     pub fn insert(&mut self, path: PathBuf, image: Arc<DynamicImage>) {
         if self.capacity == 0 {
             return;

@@ -15,6 +15,22 @@ $binaryPath = (Resolve-Path -LiteralPath $Binary).Path
 $timingPath = Join-Path $env:TEMP 'widno-load-times.csv'
 $env:WIDNO_LOAD_TIMING = '1'
 
+function Get-Percentile {
+    param(
+        [int[]]$Values,
+        [double]$Percentile
+    )
+
+    if ($Values.Count -eq 0) {
+        throw 'Cannot calculate a percentile without samples'
+    }
+
+    $sorted = @($Values | Sort-Object)
+    $rank = [math]::Ceiling($sorted.Count * $Percentile / 100) - 1
+    $index = [math]::Max(0, [math]::Min($rank, $sorted.Count - 1))
+    return $sorted[$index]
+}
+
 $results = foreach ($path in $File) {
     $resolvedPath = (Resolve-Path -LiteralPath $path).Path
     Remove-Item -LiteralPath $timingPath -Force -ErrorAction SilentlyContinue
@@ -49,7 +65,8 @@ $results = foreach ($path in $File) {
         File = Split-Path -Leaf $resolvedPath
         Kind = $samples[0].Kind
         Samples = $values.Count
-        MedianMs = $values[[int][math]::Floor(($values.Count - 1) / 2)]
+        P50Ms = Get-Percentile -Values $values -Percentile 50
+        P95Ms = Get-Percentile -Values $values -Percentile 95
         MinMs = $values[0]
         MaxMs = $values[$values.Count - 1]
     }
