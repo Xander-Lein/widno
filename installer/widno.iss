@@ -1,5 +1,5 @@
 #define AppName "Widno"
-#define AppVersion "1.0.4"
+#define AppVersion "1.1.2"
 #define AppPublisher "Xander-Lein"
 #define AppURL "https://github.com/Xander-Lein/widno"
 #define AppExeName "widno.exe"
@@ -41,6 +41,7 @@ FinishedLabel=Choose optional actions below. Widno does not change your default 
 Source: "..\target\release\widno.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\README.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\NOTICE"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\scripts\register-file-associations.ps1"; DestDir: "{app}\scripts"; Flags: ignoreversion
 
 [Icons]

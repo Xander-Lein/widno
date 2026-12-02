@@ -1,4 +1,4 @@
-# Widno 1.0.4
+# Widno 1.1.2
 
 ![Widno icon](assets/widno-icon.png)
 
@@ -7,12 +7,12 @@
 изображения прямо внутри архивов.
 
 [![Latest Release](https://img.shields.io/github/v/release/Xander-Lein/widno?display_name=tag&sort=semver)](https://github.com/Xander-Lein/widno/releases)
-[![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
 ## Скачать
 
 Откройте страницу [Releases](https://github.com/Xander-Lein/widno/releases) и
-скачайте `Widno-1.0.4-Windows-x64-Setup.exe`.
+скачайте `Widno-1.1.2-Windows-x64-Setup.exe`.
 
 Установщик рассчитан на Windows 10/11 x64. Исходники доступны через кнопку
 `Source code (zip)` на странице релиза.
@@ -96,7 +96,7 @@ Widno is a compact, fast Windows x64 image viewer written in Rust. It provides
 a borderless UI, native Windows Snap support, folder navigation, archive image
 browsing, zoom/pan, metadata, export, and a RAM-only LRU cache.
 
-Download `Widno-1.0.4-Windows-x64-Setup.exe` from
+Download `Widno-1.1.2-Windows-x64-Setup.exe` from
 [GitHub Releases](https://github.com/Xander-Lein/widno/releases). The GitHub
 release page also provides the automatically generated `Source code (zip)`.
 

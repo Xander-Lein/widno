@@ -165,6 +165,8 @@ mod tests {
         assert!(script.contains("widno-load-times.csv"));
         assert!(script.contains("Split-Path"));
         assert!(script.contains("$Runs"));
+        assert!(script.contains("function Get-Percentile"));
+        assert!(script.contains("P95Ms"));
     }
 
     #[test]
@@ -176,6 +178,20 @@ mod tests {
         )
         .expect("first-load benchmark script");
         assert!(script.contains("ArgumentList @(\"`\"$resolvedPath`\"\")"));
+    }
+
+    #[test]
+    fn navigation_benchmark_sends_key_after_first_load() {
+        let script = std::fs::read_to_string(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("scripts")
+                .join("benchmark-navigation.ps1"),
+        )
+        .expect("navigation benchmark script");
+        assert!(script.contains("WIDNO_LOAD_TIMING"));
+        assert!(script.contains("AppActivate"));
+        assert!(script.contains("SendKeys"));
+        assert!(script.contains("P95Ms"));
     }
 
     #[test]
@@ -361,6 +377,16 @@ mod tests {
                 .dimensions(),
             (3, 3)
         );
+    }
+
+    #[test]
+    fn image_cache_can_check_presence_without_loading_an_image() {
+        let mut cache = ImageCache::new(2);
+        let image = Arc::new(image::DynamicImage::new_rgb8(2, 2));
+        cache.insert("cached.jpg".into(), image);
+
+        assert!(cache.contains(Path::new("cached.jpg")));
+        assert!(!cache.contains(Path::new("missing.jpg")));
     }
 
     #[test]

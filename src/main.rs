@@ -21,9 +21,10 @@ use widno::{
     metadata::{format_metadata, metadata_color, HEADER_HEIGHT},
     viewer::{
         is_supported_image_path, load_archive_entry_async_with_prepared_texture_and_cancel,
-        load_elapsed_ms, load_image_async_with_prepared_texture_and_cancel, load_pdf_page_async,
-        next_index, pan_for_drag, pan_for_resize_scale, reset_view, resize_scale_factor,
-        texture_cache_key, zoom_pan_for_cursor, zoom_step, LoadedImage, ViewerError,
+        load_elapsed_ms, load_image_async_with_prepared_texture_and_cancel,
+        load_image_preview_async, load_pdf_page_async, next_index, pan_for_drag,
+        pan_for_resize_scale, reset_view, resize_scale_factor, texture_cache_key,
+        zoom_pan_for_cursor, zoom_step, LoadedImage, ViewerError,
     },
     window::{drag_restore_position, mark_native_maximized, native_snap_style, Rect, WS_MAXIMIZE},
 };
@@ -227,6 +228,11 @@ struct WidnoApp {
     loading: Option<Receiver<Result<LoadedImage, ViewerError>>>,
     loading_cancel: Option<Arc<AtomicBool>>,
     loading_started_at: Option<Instant>,
+    preview_loading: Option<Receiver<Result<LoadedImage, ViewerError>>>,
+    preloaded_path: Option<PathBuf>,
+    pending_full_path: Option<PathBuf>,
+    pending_full_password: Option<String>,
+    pending_full_ready_at: Option<Instant>,
     exif_loading: Option<Receiver<ExifResult>>,
     pending_path: Option<PathBuf>,
     password: String,
@@ -265,7 +271,11 @@ struct WidnoApp {
 }
 
 impl WidnoApp {
-    fn new(cc: &CreationContext<'_>) -> Self {
+    fn new(
+        cc: &CreationContext<'_>,
+        initial_path: Option<PathBuf>,
+        preview_receiver: Option<Receiver<Result<LoadedImage, ViewerError>>>,
+    ) -> Self {
         let mut app = Self {
             image: None,
             texture: None,
@@ -274,6 +284,11 @@ impl WidnoApp {
             loading: None,
             loading_cancel: None,
             loading_started_at: None,
+            preview_loading: preview_receiver,
+            preloaded_path: initial_path.clone(),
+            pending_full_path: None,
+            pending_full_password: None,
+            pending_full_ready_at: None,
             exif_loading: None,
             pending_path: None,
             password: String::new(),
@@ -311,8 +326,8 @@ impl WidnoApp {
             reference_viewport_size: None,
         };
 
-        if let Some(path) = std::env::args_os().nth(1) {
-            app.request_image(PathBuf::from(path));
+        if let Some(path) = initial_path {
+            app.request_image_without_preview(path);
         }
 
         cc.egui_ctx.set_pixels_per_point(1.0);
@@ -320,6 +335,10 @@ impl WidnoApp {
     }
 
     fn request_image(&mut self, path: PathBuf) {
+        self.request_image_with_password(path, None);
+    }
+
+    fn request_image_without_preview(&mut self, path: PathBuf) {
         self.request_image_with_password(path, None);
     }
 
@@ -350,11 +369,45 @@ impl WidnoApp {
 
     fn cancel_inflight(&mut self) {
         self.cancel_loading();
+        self.preview_loading = None;
+        self.pending_full_path = None;
+        self.pending_full_password = None;
+        self.pending_full_ready_at = None;
         self.cancel_prefetch();
     }
 
+    fn start_full_load(&mut self, path: PathBuf, password: Option<String>) {
+        let token = Arc::new(AtomicBool::new(false));
+        self.loading_cancel = Some(token.clone());
+        self.loading = Some(load_image_async_with_prepared_texture_and_cancel(
+            path, password, token,
+        ));
+    }
+
+    fn start_deferred_full_load(&mut self) {
+        let Some(path) = self.pending_full_path.take() else {
+            self.pending_full_ready_at = None;
+            return;
+        };
+        let password = self.pending_full_password.take();
+        self.pending_full_ready_at = None;
+        self.start_full_load(path, password);
+    }
+
     fn request_image_with_password(&mut self, path: PathBuf, password: Option<String>) {
+        let use_preloaded_preview = self.preloaded_path.as_deref() == Some(path.as_path());
+        let preloaded_preview = if use_preloaded_preview {
+            self.preview_loading.take()
+        } else {
+            None
+        };
         self.cancel_inflight();
+        if let Some(receiver) = preloaded_preview {
+            self.preview_loading = Some(receiver);
+        }
+        if use_preloaded_preview {
+            self.preloaded_path = None;
+        }
         self.reset_view_for_navigation();
         if archive::archive_kind(&path).is_some() {
             self.archive_path = Some(path.clone());
@@ -418,15 +471,25 @@ impl WidnoApp {
             .as_deref()
             .and_then(|key| self.image_cache.get(key))
             .is_some();
-        let token = Arc::new(AtomicBool::new(false));
-        self.loading = if image_cached {
-            None
-        } else {
-            self.loading_cancel = Some(token.clone());
-            Some(load_image_async_with_prepared_texture_and_cancel(
-                path, password, token,
-            ))
-        };
+        let preview_requested = !image_cached
+            && archive::archive_kind(&path).is_none()
+            && !media::is_pdf_path(&path)
+            && !media::is_raw_path(&path)
+            && !media::is_svg_path(&path);
+        if preview_requested && !use_preloaded_preview {
+            let viewport = self
+                .last_viewport_size
+                .filter(|size| size.x > 0.0 && size.y > 0.0)
+                .map(|size| (size.x.round() as u32, size.y.round() as u32))
+                .unwrap_or((1920, 1080));
+            self.preview_loading = Some(load_image_preview_async(path.clone(), viewport));
+        } else if !image_cached {
+            self.start_full_load(path.clone(), password.clone());
+        }
+        if preview_requested {
+            self.pending_full_path = Some(path.clone());
+            self.pending_full_password = password;
+        }
         self.loading_started_at = Some(Instant::now());
         self.last_input = Instant::now();
     }
@@ -495,7 +558,7 @@ impl WidnoApp {
         ) {
             if let Some(entry) = self.archive_entries.get(index).cloned() {
                 let key = PathBuf::from(format!("{}::{}", path.display(), entry.name));
-                if self.image_cache.get(&key).is_none() {
+                if !self.image_cache.contains(&key) {
                     self.prefetch_key = Some(key);
                     let token = Arc::new(AtomicBool::new(false));
                     self.prefetch_cancel = Some(token.clone());
@@ -512,7 +575,7 @@ impl WidnoApp {
         }
         if let Some(index) = next_index(self.current_index, self.siblings.len(), 1) {
             if let Some(path) = self.siblings.get(index).cloned() {
-                if self.image_cache.get(&path).is_none() {
+                if !self.image_cache.contains(&path) {
                     self.prefetch_key = Some(path.clone());
                     let token = Arc::new(AtomicBool::new(false));
                     self.prefetch_cancel = Some(token.clone());
@@ -581,6 +644,18 @@ impl WidnoApp {
         }
     }
 
+    fn remove_cached_texture(&mut self, key: &Path) {
+        if let Some(index) = self
+            .texture_cache
+            .iter()
+            .position(|(cached_key, _, _)| cached_key == key)
+        {
+            if let Some((_, _, bytes)) = self.texture_cache.remove(index) {
+                self.texture_cache_bytes = self.texture_cache_bytes.saturating_sub(bytes);
+            }
+        }
+    }
+
     fn texture_for_image(&mut self, ctx: &egui::Context, image: &LoadedImage) -> TextureHandle {
         let texture_key = texture_cache_key(&image.source);
         if let Some(texture) = self.cached_texture(&texture_key) {
@@ -643,6 +718,16 @@ impl WidnoApp {
         self.start_exif_load();
         self.start_prefetch();
         self.pending_load_timing = Some(timing_source);
+    }
+
+    fn install_preview_image(&mut self, ctx: &egui::Context, image: LoadedImage) {
+        let source = image.source.clone();
+        let texture = self.texture_for_image(ctx, &image);
+        self.remove_cached_texture(&source);
+        self.texture = Some(texture);
+        self.image = Some(image);
+        self.viewport_scale = 1.0;
+        self.fit_to_window = true;
     }
 
     fn record_load_timing(&mut self, source: &Path) {
@@ -720,9 +805,39 @@ impl WidnoApp {
                 self.loading = None;
                 self.loading_cancel = None;
                 self.pending_path = None;
+                self.pending_full_path = None;
+                self.pending_full_password = None;
                 self.cache_key = None;
                 return;
             }
+        }
+
+        let mut start_full_after_preview = false;
+        if let Some(receiver) = &self.preview_loading {
+            match receiver.try_recv() {
+                Ok(Ok(image)) => {
+                    self.install_preview_image(ctx, image);
+                    self.preview_loading = None;
+                    start_full_after_preview = true;
+                }
+                Ok(Err(_)) | Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    self.preview_loading = None;
+                    start_full_after_preview = true;
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {}
+            }
+        }
+
+        if start_full_after_preview {
+            self.pending_full_ready_at = Some(Instant::now() + Duration::from_millis(150));
+        }
+
+        if self.loading.is_none()
+            && self
+                .pending_full_ready_at
+                .is_some_and(|ready_at| ready_at <= Instant::now())
+        {
+            self.start_deferred_full_load();
         }
 
         let Some(receiver) = &self.loading else {
@@ -735,7 +850,10 @@ impl WidnoApp {
                 self.loading = None;
                 self.loading_cancel = None;
                 self.pending_path = None;
+                self.pending_full_path = None;
+                self.pending_full_password = None;
                 self.cache_key = None;
+                self.preview_loading = None;
             }
             Ok(Err(error)) => {
                 self.error = Some(error.to_string());
@@ -743,12 +861,16 @@ impl WidnoApp {
                 self.image = None;
                 self.loading = None;
                 self.loading_cancel = None;
+                self.pending_full_path = None;
+                self.pending_full_password = None;
             }
             Err(std::sync::mpsc::TryRecvError::Empty) => {}
             Err(std::sync::mpsc::TryRecvError::Disconnected) => {
                 self.error = Some("image loading worker stopped unexpectedly".to_string());
                 self.loading = None;
                 self.loading_cancel = None;
+                self.pending_full_path = None;
+                self.pending_full_password = None;
             }
         }
     }
@@ -1139,15 +1261,31 @@ impl App for WidnoApp {
             self.request_image_with_password(path, Some(self.password.clone()));
         }
 
-        ctx.request_repaint_after(Duration::from_millis(100));
+        if self.loading.is_some() || self.preview_loading.is_some() {
+            ctx.request_repaint_after(Duration::from_millis(16));
+        } else {
+            ctx.request_repaint_after(Duration::from_millis(100));
+        }
     }
 }
 
 fn main() -> eframe::Result<()> {
+    let initial_path = std::env::args_os().nth(1).map(PathBuf::from);
+    let preloaded_receiver = initial_path
+        .as_ref()
+        .filter(|path| {
+            is_supported_image_path(path)
+                && archive::archive_kind(path).is_none()
+                && !media::is_pdf_path(path)
+                && !media::is_raw_path(path)
+                && !media::is_svg_path(path)
+        })
+        .map(|path| load_image_preview_async(path.clone(), (320, 320)));
     let icon = image::load_from_memory(include_bytes!("../assets/widno-icon.png"))
         .expect("embedded Widno icon")
         .to_rgba8();
     let options = eframe::NativeOptions {
+        vsync: false,
         viewport: egui::ViewportBuilder::default()
             .with_app_id("widno")
             .with_decorations(false)
@@ -1167,6 +1305,9 @@ fn main() -> eframe::Result<()> {
     eframe::run_native(
         "Widno",
         options,
-        Box::new(|cc| Ok(Box::new(WidnoApp::new(cc)))),
+        Box::new(move |cc| {
+            let app = WidnoApp::new(cc, initial_path, preloaded_receiver);
+            Ok(Box::new(app))
+        }),
     )
 }
