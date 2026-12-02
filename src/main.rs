@@ -336,6 +336,30 @@ impl WidnoApp {
         self.request_image_with_password(path, None);
     }
 
+    fn resolve_directory_image(&self, path: &Path) -> Result<Option<PathBuf>, String> {
+        if !path.is_dir() {
+            return Ok(Some(path.to_path_buf()));
+        }
+        let mut candidates = Vec::new();
+        let entries = fs::read_dir(path)
+            .map_err(|error| format!("Не удалось открыть папку '{}': {error}", path.display()))?;
+        for entry in entries {
+            let candidate = entry
+                .map_err(|error| {
+                    format!("Не удалось прочитать папку '{}': {error}", path.display())
+                })?
+                .path();
+            if candidate.is_file() && is_supported_image_path(&candidate) {
+                candidates.push(candidate);
+            }
+        }
+        candidates.sort();
+        if candidates.is_empty() {
+            return Ok(None);
+        }
+        Ok(candidates.first().cloned())
+    }
+
     fn request_image_without_preview(&mut self, path: PathBuf) {
         self.request_image_with_password(path, None);
     }
@@ -404,6 +428,30 @@ impl WidnoApp {
     }
 
     fn request_image_with_password(&mut self, path: PathBuf, password: Option<String>) {
+        let resolved = if path.is_dir() {
+            self.resolve_directory_image(&path)
+        } else {
+            Ok(Some(path.clone()))
+        };
+        let path = match resolved {
+            Ok(Some(path)) => path,
+            Ok(None) => {
+                self.cancel_inflight();
+                self.image = None;
+                self.texture = None;
+                self.pending_path = Some(path);
+                self.error = Some("В папке нет поддерживаемых изображений".to_string());
+                return;
+            }
+            Err(error) => {
+                self.cancel_inflight();
+                self.image = None;
+                self.texture = None;
+                self.pending_path = Some(path);
+                self.error = Some(error);
+                return;
+            }
+        };
         let use_preloaded_preview = self.preloaded_path.as_deref() == Some(path.as_path());
         let preloaded_preview = if use_preloaded_preview {
             self.preview_loading.take()
@@ -1273,7 +1321,8 @@ fn main() -> eframe::Result<()> {
     let preloaded_receiver = initial_path
         .as_ref()
         .filter(|path| {
-            is_supported_image_path(path)
+            path.is_file()
+                && is_supported_image_path(path)
                 && archive::archive_kind(path).is_none()
                 && !media::is_pdf_path(path)
                 && !media::is_raw_path(path)
