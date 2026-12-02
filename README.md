@@ -1,4 +1,4 @@
-# Widno 1.1.2
+# Widno 1.1.3
 
 ![Widno icon](assets/widno-icon.png)
 
@@ -12,7 +12,7 @@
 ## Скачать
 
 Откройте страницу [Releases](https://github.com/Xander-Lein/widno/releases) и
-скачайте `Widno-1.1.2-Windows-x64-Setup.exe`.
+скачайте `Widno-1.1.3-Windows-x64-Setup.exe`.
 
 Установщик рассчитан на Windows 10/11 x64. Исходники доступны через кнопку
 `Source code (zip)` на странице релиза.
@@ -85,6 +85,18 @@ cargo build --release --locked
 Измерение времени первого кадра описано в
 [`docs/performance-baseline.md`](docs/performance-baseline.md).
 
+Полный визуальный benchmark папки Wallpapers:
+
+```powershell
+.\scripts\benchmark-wallpapers.ps1 `
+  -Directory "$env:USERPROFILE\Pictures\Wallpapers" `
+  -Runs 10 `
+  -TowavueBinary "C:\path\to\towavue.exe"
+```
+
+Скрипт сравнивает оба приложения в одинаковом окне 800×650 и сохраняет
+per-file samples и агрегированные p50/p95 в CSV/JSON.
+
 ## Ограничения
 
 RAW preview использует безопасный fallback без полноценного demosaicing.
@@ -96,7 +108,7 @@ Widno is a compact, fast Windows x64 image viewer written in Rust. It provides
 a borderless UI, native Windows Snap support, folder navigation, archive image
 browsing, zoom/pan, metadata, export, and a RAM-only LRU cache.
 
-Download `Widno-1.1.2-Windows-x64-Setup.exe` from
+Download `Widno-1.1.3-Windows-x64-Setup.exe` from
 [GitHub Releases](https://github.com/Xander-Lein/widno/releases). The GitHub
 release page also provides the automatically generated `Source code (zip)`.
 

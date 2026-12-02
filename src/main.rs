@@ -232,7 +232,6 @@ struct WidnoApp {
     preloaded_path: Option<PathBuf>,
     pending_full_path: Option<PathBuf>,
     pending_full_password: Option<String>,
-    pending_full_ready_at: Option<Instant>,
     exif_loading: Option<Receiver<ExifResult>>,
     pending_path: Option<PathBuf>,
     password: String,
@@ -288,7 +287,6 @@ impl WidnoApp {
             preloaded_path: initial_path.clone(),
             pending_full_path: None,
             pending_full_password: None,
-            pending_full_ready_at: None,
             exif_loading: None,
             pending_path: None,
             password: String::new(),
@@ -372,7 +370,6 @@ impl WidnoApp {
         self.preview_loading = None;
         self.pending_full_path = None;
         self.pending_full_password = None;
-        self.pending_full_ready_at = None;
         self.cancel_prefetch();
     }
 
@@ -386,12 +383,24 @@ impl WidnoApp {
 
     fn start_deferred_full_load(&mut self) {
         let Some(path) = self.pending_full_path.take() else {
-            self.pending_full_ready_at = None;
             return;
         };
         let password = self.pending_full_password.take();
-        self.pending_full_ready_at = None;
         self.start_full_load(path, password);
+    }
+
+    fn ensure_original_for_zoom(&mut self) {
+        if self.loading.is_some() || self.pending_full_path.is_none() {
+            return;
+        }
+        self.preview_loading = None;
+        self.start_deferred_full_load();
+    }
+
+    fn start_full_after_preview_failure(&mut self) {
+        if self.loading.is_none() {
+            self.start_deferred_full_load();
+        }
     }
 
     fn request_image_with_password(&mut self, path: PathBuf, password: Option<String>) {
@@ -812,32 +821,18 @@ impl WidnoApp {
             }
         }
 
-        let mut start_full_after_preview = false;
         if let Some(receiver) = &self.preview_loading {
             match receiver.try_recv() {
                 Ok(Ok(image)) => {
                     self.install_preview_image(ctx, image);
                     self.preview_loading = None;
-                    start_full_after_preview = true;
                 }
                 Ok(Err(_)) | Err(std::sync::mpsc::TryRecvError::Disconnected) => {
                     self.preview_loading = None;
-                    start_full_after_preview = true;
+                    self.start_full_after_preview_failure();
                 }
                 Err(std::sync::mpsc::TryRecvError::Empty) => {}
             }
-        }
-
-        if start_full_after_preview {
-            self.pending_full_ready_at = Some(Instant::now() + Duration::from_millis(150));
-        }
-
-        if self.loading.is_none()
-            && self
-                .pending_full_ready_at
-                .is_some_and(|ready_at| ready_at <= Instant::now())
-        {
-            self.start_deferred_full_load();
         }
 
         let Some(receiver) = &self.loading else {
@@ -987,6 +982,10 @@ impl WidnoApp {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }
         });
+
+        if self.zoom > 1.0 {
+            self.ensure_original_for_zoom();
+        }
 
         if ctx.input(|input| input.viewport().close_requested()) {
             std::process::exit(0);
@@ -1262,7 +1261,7 @@ impl App for WidnoApp {
         }
 
         if self.loading.is_some() || self.preview_loading.is_some() {
-            ctx.request_repaint_after(Duration::from_millis(16));
+            ctx.request_repaint_after(Duration::from_millis(4));
         } else {
             ctx.request_repaint_after(Duration::from_millis(100));
         }
