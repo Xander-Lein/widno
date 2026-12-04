@@ -31,6 +31,28 @@ fn production_preview_keeps_wic_first_without_decoder_override_env() {
 }
 
 #[test]
+fn full_image_loader_uses_wic_before_generic_fallback() {
+    let source = VIEWER_SOURCE;
+    let start = source
+        .find("pub fn load_image(")
+        .expect("viewer.rs must define load_image");
+    let end = source[start..]
+        .find("\npub fn load_image_preview_async(")
+        .map(|offset| start + offset)
+        .expect("load_image must precede the preview loader");
+    let load_image = &source[start..end];
+
+    assert!(
+        load_image.contains("load_wic_full(&path)"),
+        "full JPEG loads must try WIC before image::ImageReader"
+    );
+    assert!(
+        source.contains("fn load_wic_full("),
+        "viewer must expose a dedicated full-resolution WIC decoder seam"
+    );
+}
+
+#[test]
 fn selectable_decoder_order_keeps_wic_jpeg_and_generic_fallbacks() {
     let loader = preview_loader_source();
 

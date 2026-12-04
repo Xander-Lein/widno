@@ -224,6 +224,9 @@ pub fn load_image(path: impl Into<PathBuf>) -> Result<LoadedImage, ViewerError> 
             ));
         }
     }
+    if let Some(result) = load_wic_full(&path) {
+        return result;
+    }
     let mut reader = ImageReader::open(&path)
         .map_err(|source| ViewerError::Decode {
             path: path.clone(),
@@ -391,11 +394,120 @@ fn load_wic_preview(path: &Path, viewport: (u32, u32)) -> Option<Result<LoadedIm
     result
 }
 
+#[cfg(windows)]
+fn load_wic_full(path: &Path) -> Option<Result<LoadedImage, ViewerError>> {
+    if !matches!(
+        path.extension()
+            .and_then(|extension| extension.to_str())
+            .map(|extension| extension.to_ascii_lowercase())
+            .as_deref(),
+        Some("jpg" | "jpeg" | "jpe")
+    ) {
+        return None;
+    }
+
+    use std::os::windows::ffi::OsStrExt;
+    use windows::{
+        core::{Interface, PCWSTR},
+        Win32::{
+            Foundation::GENERIC_READ,
+            Graphics::Imaging::{
+                CLSID_WICImagingFactory, GUID_WICPixelFormat32bppBGRA, WICBitmapTransformRotate0,
+                WICDecodeMetadataCacheOnDemand,
+            },
+            System::Com::{
+                CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_INPROC_SERVER,
+                COINIT_MULTITHREADED,
+            },
+        },
+    };
+
+    let initialized = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_ok();
+    if !initialized {
+        return None;
+    }
+    let result = (|| {
+        let wide_path: Vec<u16> = path
+            .as_os_str()
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect();
+        let factory = unsafe {
+            CoCreateInstance::<_, windows::Win32::Graphics::Imaging::IWICImagingFactory>(
+                &CLSID_WICImagingFactory,
+                None,
+                CLSCTX_INPROC_SERVER,
+            )
+        }
+        .ok()?;
+        let decoder = unsafe {
+            factory.CreateDecoderFromFilename(
+                PCWSTR(wide_path.as_ptr()),
+                None,
+                GENERIC_READ,
+                WICDecodeMetadataCacheOnDemand,
+            )
+        }
+        .ok()?;
+        let frame = unsafe { decoder.GetFrame(0) }.ok()?;
+        let transform = frame
+            .cast::<windows::Win32::Graphics::Imaging::IWICBitmapSourceTransform>()
+            .ok()?;
+        let mut width = 0;
+        let mut height = 0;
+        unsafe { frame.GetSize(&mut width, &mut height) }.ok()?;
+        if width == 0
+            || height == 0
+            || u64::from(width).saturating_mul(u64::from(height)) > MAX_IMAGE_PIXELS
+        {
+            return None;
+        }
+        unsafe { transform.GetClosestSize(&mut width, &mut height) }.ok()?;
+        let stride = width.checked_mul(4)?;
+        let byte_count = usize::try_from(stride.checked_mul(height)?).ok()?;
+        if u64::try_from(byte_count).ok()? > MAX_PREPARED_TEXTURE_BYTES {
+            return None;
+        }
+        let mut bgra = vec![0; byte_count];
+        unsafe {
+            transform
+                .CopyPixels(
+                    std::ptr::null(),
+                    width,
+                    height,
+                    &GUID_WICPixelFormat32bppBGRA,
+                    WICBitmapTransformRotate0,
+                    stride,
+                    &mut bgra,
+                )
+                .ok()?;
+        }
+        for pixel in bgra.as_chunks_mut::<4>().0 {
+            pixel.swap(0, 2);
+        }
+        let image = image::RgbaImage::from_raw(width, height, bgra)?;
+        Some(Ok(LoadedImage {
+            source: path.to_path_buf(),
+            image: Arc::new(DynamicImage::ImageRgba8(image)),
+            prepared_texture: None,
+            archive_entry: None,
+            archive_entries: None,
+        }))
+    })();
+    unsafe { CoUninitialize() };
+    result
+}
+
 #[cfg(not(windows))]
 fn load_wic_preview(
     _path: &Path,
     _viewport: (u32, u32),
 ) -> Option<Result<LoadedImage, ViewerError>> {
+    None
+}
+
+#[cfg(not(windows))]
+fn load_wic_full(_path: &Path) -> Option<Result<LoadedImage, ViewerError>> {
     None
 }
 

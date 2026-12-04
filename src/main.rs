@@ -16,7 +16,7 @@ use eframe::{
 };
 use widno::{
     archive,
-    cache::{ImageCache, DEFAULT_CAPACITY},
+    cache::{ImageCache, DEFAULT_CAPACITY, DEFAULT_MAX_BYTES},
     media,
     metadata::{format_metadata, metadata_color, HEADER_HEIGHT},
     viewer::{
@@ -30,8 +30,6 @@ use widno::{
 };
 
 type ExifResult = Result<Vec<(String, String)>, String>;
-const TEXTURE_CACHE_MAX_BYTES: usize = 256 * 1024 * 1024;
-
 #[cfg(windows)]
 fn focus_widno_window(hwnd: windows_sys::Win32::Foundation::HWND) {
     use windows_sys::Win32::{
@@ -232,6 +230,7 @@ struct WidnoApp {
     preloaded_path: Option<PathBuf>,
     pending_full_path: Option<PathBuf>,
     pending_full_password: Option<String>,
+    pending_full_ready_at: Option<Instant>,
     exif_loading: Option<Receiver<ExifResult>>,
     pending_path: Option<PathBuf>,
     password: String,
@@ -287,6 +286,7 @@ impl WidnoApp {
             preloaded_path: initial_path.clone(),
             pending_full_path: None,
             pending_full_password: None,
+            pending_full_ready_at: None,
             exif_loading: None,
             pending_path: None,
             password: String::new(),
@@ -394,6 +394,7 @@ impl WidnoApp {
         self.preview_loading = None;
         self.pending_full_path = None;
         self.pending_full_password = None;
+        self.pending_full_ready_at = None;
         self.cancel_prefetch();
     }
 
@@ -410,6 +411,7 @@ impl WidnoApp {
             return;
         };
         let password = self.pending_full_password.take();
+        self.pending_full_ready_at = None;
         self.start_full_load(path, password);
     }
 
@@ -423,6 +425,16 @@ impl WidnoApp {
 
     fn start_full_after_preview_failure(&mut self) {
         if self.loading.is_none() {
+            self.start_deferred_full_load();
+        }
+    }
+
+    fn maybe_start_deferred_full_load(&mut self) {
+        if self.loading.is_none()
+            && self
+                .pending_full_ready_at
+                .is_some_and(|ready_at| ready_at <= Instant::now())
+        {
             self.start_deferred_full_load();
         }
     }
@@ -678,7 +690,7 @@ impl WidnoApp {
     }
 
     fn cache_texture(&mut self, key: PathBuf, texture: TextureHandle, bytes: usize) {
-        if bytes > TEXTURE_CACHE_MAX_BYTES {
+        if bytes > DEFAULT_MAX_BYTES {
             return;
         }
         if let Some(index) = self
@@ -693,7 +705,7 @@ impl WidnoApp {
         self.texture_cache_bytes += bytes;
         self.texture_cache.push_back((key, texture, bytes));
         while self.texture_cache.len() > DEFAULT_CAPACITY
-            || self.texture_cache_bytes > TEXTURE_CACHE_MAX_BYTES
+            || self.texture_cache_bytes > DEFAULT_MAX_BYTES
         {
             if let Some((_, _, old_bytes)) = self.texture_cache.pop_front() {
                 self.texture_cache_bytes = self.texture_cache_bytes.saturating_sub(old_bytes);
@@ -874,6 +886,7 @@ impl WidnoApp {
                 Ok(Ok(image)) => {
                     self.install_preview_image(ctx, image);
                     self.preview_loading = None;
+                    self.pending_full_ready_at = Some(Instant::now() + Duration::from_millis(16));
                 }
                 Ok(Err(_)) | Err(std::sync::mpsc::TryRecvError::Disconnected) => {
                     self.preview_loading = None;
@@ -1076,15 +1089,14 @@ impl WidnoApp {
         } else if self.last_input.elapsed() > Duration::from_secs(2) {
             self.chrome_visible = false;
         }
+        self.maybe_start_deferred_full_load();
     }
 
     fn image_size(&self, available: Vec2) -> Option<Vec2> {
         let image = self.image.as_ref()?;
         let native = Vec2::new(image.image.width() as f32, image.image.height() as f32);
         if self.fit_to_window {
-            let scale = (available.x / native.x)
-                .min(available.y / native.y)
-                .min(1.0);
+            let scale = (available.x / native.x).min(available.y / native.y);
             Some(native * scale.max(0.01))
         } else {
             Some(native * self.zoom * self.viewport_scale)

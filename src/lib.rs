@@ -528,8 +528,8 @@ mod tests {
 
     #[test]
     fn image_cache_default_capacity_keeps_a_session_working_set() {
-        assert_eq!(crate::cache::DEFAULT_CAPACITY, 8);
-        assert_eq!(crate::cache::DEFAULT_MAX_BYTES, 512 * 1024 * 1024);
+        assert_eq!(crate::cache::DEFAULT_CAPACITY, 32);
+        assert_eq!(crate::cache::DEFAULT_MAX_BYTES, 1024 * 1024 * 1024);
     }
 
     #[test]

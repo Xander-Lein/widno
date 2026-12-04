@@ -36,14 +36,60 @@ fn gui_repaint_polling_interval_is_strictly_faster_than_100ms() {
 #[test]
 fn preview_publication_defers_full_decode_to_a_later_state_transition() {
     let poll_image = function_body("fn poll_image(", "\n    fn handle_input(");
+    let handle_input = function_body("fn handle_input(", "\n    fn image_size(");
+    let maybe_start = function_body(
+        "fn maybe_start_deferred_full_load(",
+        "\n    fn request_image_with_password(",
+    );
+    let start_deferred = function_body(
+        "fn start_deferred_full_load(",
+        "\n    fn ensure_original_for_zoom(",
+    );
 
     assert!(
         poll_image.contains("pending_full_path"),
         "preview completion must retain an explicit pending full-load state"
     );
     assert!(
-        !poll_image.contains("load_image_async_with_prepared_texture_and_cancel("),
-        "poll_image must not start full decoding in the same update that installs preview"
+        poll_image.contains("pending_full_ready_at"),
+        "preview success must explicitly schedule the deferred full-load transition"
+    );
+
+    let preview_success = poll_image
+        .find("Ok(Ok(image))")
+        .expect("poll_image must handle successful preview publication");
+    let preview_failure = poll_image[preview_success..]
+        .find("Ok(Err(_))")
+        .map(|offset| preview_success + offset)
+        .expect("preview polling must retain an explicit failure branch");
+    let preview_success_body = &poll_image[preview_success..preview_failure];
+    let preview_install = preview_success_body
+        .find("self.install_preview_image(ctx, image)")
+        .expect("preview success must install the preview image");
+    let deferred_schedule = preview_success_body
+        .find("self.pending_full_ready_at = Some(")
+        .expect("preview success must schedule the deferred full-load transition");
+    assert!(
+        preview_install < deferred_schedule,
+        "preview image must be installed before deferred full-load scheduling"
+    );
+    assert!(
+        !preview_success_body.contains("start_deferred_full_load()")
+            && !preview_success_body.contains("load_image_async_with_prepared_texture_and_cancel("),
+        "preview publication must not start full decoding in the same GUI update"
+    );
+    assert!(
+        handle_input.contains("self.maybe_start_deferred_full_load();"),
+        "handle_input must invoke the deferred full-load seam"
+    );
+    assert!(
+        maybe_start.contains("pending_full_ready_at")
+            && maybe_start.contains("self.start_deferred_full_load()"),
+        "the deferred seam must consume the readiness schedule"
+    );
+    assert!(
+        start_deferred.contains("self.start_full_load(path, password)"),
+        "the deferred helper must start the full loader"
     );
 }
 

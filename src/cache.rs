@@ -6,8 +6,8 @@ use std::{
 
 use image::DynamicImage;
 
-pub const DEFAULT_CAPACITY: usize = 8;
-pub const DEFAULT_MAX_BYTES: usize = 512 * 1024 * 1024;
+pub const DEFAULT_CAPACITY: usize = 32;
+pub const DEFAULT_MAX_BYTES: usize = 1024 * 1024 * 1024;
 
 pub struct ImageCache {
     capacity: usize,
