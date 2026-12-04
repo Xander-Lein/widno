@@ -117,6 +117,38 @@ mod tests {
     }
 
     #[test]
+    fn installer_uses_widno_branding_for_the_wizard_image() {
+        let installer = std::fs::read_to_string(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("installer")
+                .join("widno.iss"),
+        )
+        .expect("installer script must be readable");
+        assert!(
+            installer.contains("WizardImageFile=..\\assets\\widno-wizard.bmp"),
+            "installer must use the Widno wizard image instead of Inno Setup default art"
+        );
+        assert!(
+            installer.contains("LaunchOption := TNewCheckBox.Create(WizardForm);")
+                && installer.contains("ContextOption := TNewCheckBox.Create(WizardForm);"),
+            "installer must render optional actions with standalone checkboxes"
+        );
+        assert!(
+            installer.contains("WizardForm.RunList.Visible := False;")
+                && installer.contains("WizardForm.RunList.Checked[0] := LaunchOption.Checked;")
+                && installer.contains("WizardForm.RunList.Checked[1] := ContextOption.Checked;"),
+            "custom checkboxes must drive the existing post-install actions"
+        );
+        assert!(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("assets")
+                .join("widno-wizard.bmp")
+                .exists(),
+            "the configured wizard image must exist"
+        );
+    }
+
+    #[test]
     fn installer_places_postinstall_actions_on_finished_page() {
         let installer = std::fs::read_to_string(
             Path::new(env!("CARGO_MANIFEST_DIR"))

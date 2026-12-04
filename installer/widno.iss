@@ -21,6 +21,7 @@ ArchitecturesInstallIn64BitMode=x64compatible
 OutputDir=..\dist
 OutputBaseFilename=Widno-{#AppVersion}-Windows-x64-Setup
 SetupIconFile=..\assets\widno-icon.ico
+WizardImageFile=..\assets\widno-wizard.bmp
 UninstallDisplayIcon={app}\{#AppExeName}
 Compression=lzma2
 SolidCompression=yes
@@ -56,6 +57,8 @@ Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -Fil
 
 [Code]
 var
+  LaunchOption: TNewCheckBox;
+  ContextOption: TNewCheckBox;
   DefaultAppsLabel: TNewStaticText;
   DefaultAppsButton: TNewButton;
 
@@ -70,6 +73,25 @@ procedure CurPageChanged(CurPageID: Integer);
 begin
   if CurPageID = wpFinished then
   begin
+    WizardForm.RunList.Visible := False;
+    LaunchOption := TNewCheckBox.Create(WizardForm);
+    LaunchOption.Parent := WizardForm.FinishedPage;
+    LaunchOption.Caption := 'Launch Widno';
+    LaunchOption.Checked := False;
+    LaunchOption.Left := WizardForm.FinishedLabel.Left;
+    LaunchOption.Top := WizardForm.RunList.Top;
+    LaunchOption.Width := ScaleX(240);
+    LaunchOption.Height := WizardForm.RunList.MinItemHeight;
+
+    ContextOption := TNewCheckBox.Create(WizardForm);
+    ContextOption.Parent := WizardForm.FinishedPage;
+    ContextOption.Caption := 'Add Open with Widno';
+    ContextOption.Checked := True;
+    ContextOption.Left := LaunchOption.Left;
+    ContextOption.Top := LaunchOption.Top + WizardForm.RunList.MinItemHeight;
+    ContextOption.Width := ScaleX(240);
+    ContextOption.Height := WizardForm.RunList.MinItemHeight;
+
     DefaultAppsLabel := TNewStaticText.Create(WizardForm);
     DefaultAppsLabel.Parent := WizardForm.FinishedPage;
     DefaultAppsLabel.Caption := 'Use Widno by default:';
@@ -91,5 +113,15 @@ begin
     DefaultAppsLabel.Height := ScaleY(18);
     DefaultAppsButton.Top := DefaultAppsLabel.Top + DefaultAppsLabel.Height +
       ScaleY(8);
+  end;
+end;
+
+function NextButtonClick(CurPageID: Integer): Boolean;
+begin
+  Result := True;
+  if CurPageID = wpFinished then
+  begin
+    WizardForm.RunList.Checked[0] := LaunchOption.Checked;
+    WizardForm.RunList.Checked[1] := ContextOption.Checked;
   end;
 end;
