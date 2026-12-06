@@ -213,9 +213,8 @@ mod tests {
         const VERSION: &str = "1.2.2";
         let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
         let cargo = std::fs::read_to_string(manifest_dir.join("Cargo.toml")).expect("Cargo.toml");
-        let installer =
-            std::fs::read_to_string(manifest_dir.join("installer").join("widno.iss"))
-                .expect("installer script");
+        let installer = std::fs::read_to_string(manifest_dir.join("installer").join("widno.iss"))
+            .expect("installer script");
         let readme = std::fs::read_to_string(manifest_dir.join("README.md")).expect("README.md");
         assert!(
             cargo.contains(&format!("version = \"{VERSION}\"")),
