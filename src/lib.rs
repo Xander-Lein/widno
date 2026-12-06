@@ -135,9 +135,14 @@ mod tests {
         );
         assert!(
             installer.contains("WizardForm.RunList.Visible := False;")
-                && installer.contains("WizardForm.RunList.Checked[0] := LaunchOption.Checked;")
-                && installer.contains("WizardForm.RunList.Checked[1] := ContextOption.Checked;"),
-            "custom checkboxes must drive the existing post-install actions"
+                && installer.contains("function ShouldRunItem(ItemIndex: Integer): Boolean;")
+                && installer.contains("Result := LaunchOption.Checked;")
+                && installer.contains("Result := ContextOption.Checked;"),
+            "custom checkboxes must drive post-install actions via ShouldRunItem, not RunList.Checked writes"
+        );
+        assert!(
+            !installer.contains("WizardForm.RunList.Checked[0] := LaunchOption.Checked;"),
+            "writing RunList.Checked from NextButtonClick can break the Finish button when RunList is hidden"
         );
         assert!(
             Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -182,6 +187,52 @@ mod tests {
         assert!(installer.contains("FinishedLabel="));
         assert!(installer.contains("Open with Widno"));
         assert!(installer.contains("default"));
+    }
+
+    #[test]
+    fn installer_finished_page_allows_exit() {
+        let installer = std::fs::read_to_string(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("installer")
+                .join("widno.iss"),
+        )
+        .expect("installer script");
+        assert!(
+            installer.contains("if not Assigned(LaunchOption) then")
+                || installer.contains("FinishedControlsCreated"),
+            "finished-page controls must be created once to avoid duplicate handlers"
+        );
+        assert!(
+            installer.contains("WizardForm.CancelButton.Enabled := True;"),
+            "the finished page must allow closing the wizard without killing the process"
+        );
+    }
+
+    #[test]
+    fn release_version_is_synchronized_across_artifacts() {
+        const VERSION: &str = "1.2.2";
+        let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let cargo = std::fs::read_to_string(manifest_dir.join("Cargo.toml")).expect("Cargo.toml");
+        let installer =
+            std::fs::read_to_string(manifest_dir.join("installer").join("widno.iss"))
+                .expect("installer script");
+        let readme = std::fs::read_to_string(manifest_dir.join("README.md")).expect("README.md");
+        assert!(
+            cargo.contains(&format!("version = \"{VERSION}\"")),
+            "Cargo.toml package version"
+        );
+        assert!(
+            installer.contains(&format!("#define AppVersion \"{VERSION}\"")),
+            "installer AppVersion define"
+        );
+        assert!(
+            readme.contains(&format!("# Widno {VERSION}")),
+            "README title version"
+        );
+        assert!(
+            readme.contains(&format!("Widno-{VERSION}-Windows-x64-Setup.exe")),
+            "README installer artifact name"
+        );
     }
 
     #[test]

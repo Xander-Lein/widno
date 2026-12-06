@@ -1,5 +1,5 @@
 #define AppName "Widno"
-#define AppVersion "1.2.1"
+#define AppVersion "1.2.2"
 #define AppPublisher "Xander-Lein"
 #define AppURL "https://github.com/Xander-Lein/widno"
 #define AppExeName "widno.exe"
@@ -61,6 +61,7 @@ var
   ContextOption: TNewCheckBox;
   DefaultAppsLabel: TNewStaticText;
   DefaultAppsButton: TNewButton;
+  FinishedControlsCreated: Boolean;
 
 procedure DefaultAppsButtonClick(Sender: TObject);
 var
@@ -69,59 +70,72 @@ begin
   ShellExec('open', 'ms-settings:defaultapps', '', '', SW_SHOWNORMAL, ewNoWait, ErrorCode);
 end;
 
+procedure CreateFinishedPageControls;
+begin
+  if FinishedControlsCreated then
+    Exit;
+  FinishedControlsCreated := True;
+
+  LaunchOption := TNewCheckBox.Create(WizardForm);
+  LaunchOption.Parent := WizardForm.FinishedPage;
+  LaunchOption.Caption := 'Launch Widno';
+  LaunchOption.Checked := False;
+  LaunchOption.Left := WizardForm.FinishedLabel.Left;
+  LaunchOption.Top := WizardForm.RunList.Top;
+  LaunchOption.Width := ScaleX(240);
+  LaunchOption.Height := WizardForm.RunList.MinItemHeight;
+
+  ContextOption := TNewCheckBox.Create(WizardForm);
+  ContextOption.Parent := WizardForm.FinishedPage;
+  ContextOption.Caption := 'Add Open with Widno';
+  ContextOption.Checked := True;
+  ContextOption.Left := LaunchOption.Left;
+  ContextOption.Top := LaunchOption.Top + WizardForm.RunList.MinItemHeight;
+  ContextOption.Width := ScaleX(240);
+  ContextOption.Height := WizardForm.RunList.MinItemHeight;
+
+  DefaultAppsLabel := TNewStaticText.Create(WizardForm);
+  DefaultAppsLabel.Parent := WizardForm.FinishedPage;
+  DefaultAppsLabel.Caption := 'Use Widno by default:';
+  DefaultAppsLabel.AutoSize := False;
+  DefaultAppsLabel.WordWrap := True;
+
+  DefaultAppsButton := TNewButton.Create(WizardForm);
+  DefaultAppsButton.Parent := WizardForm.FinishedPage;
+  DefaultAppsButton.Caption := 'Windows Default Apps settings';
+  DefaultAppsButton.Width := ScaleX(300);
+  DefaultAppsButton.Height := ScaleY(24);
+  DefaultAppsButton.Left := WizardForm.FinishedLabel.Left;
+  DefaultAppsButton.OnClick := @DefaultAppsButtonClick;
+
+  DefaultAppsLabel.Left := WizardForm.FinishedLabel.Left;
+  DefaultAppsLabel.Top := WizardForm.RunList.Top +
+    WizardForm.RunList.MinItemHeight * 2 + ScaleY(8);
+  DefaultAppsLabel.Width := DefaultAppsButton.Width;
+  DefaultAppsLabel.Height := ScaleY(18);
+  DefaultAppsButton.Top := DefaultAppsLabel.Top + DefaultAppsLabel.Height +
+    ScaleY(8);
+end;
+
 procedure CurPageChanged(CurPageID: Integer);
 begin
   if CurPageID = wpFinished then
   begin
     WizardForm.RunList.Visible := False;
-    LaunchOption := TNewCheckBox.Create(WizardForm);
-    LaunchOption.Parent := WizardForm.FinishedPage;
-    LaunchOption.Caption := 'Launch Widno';
-    LaunchOption.Checked := False;
-    LaunchOption.Left := WizardForm.FinishedLabel.Left;
-    LaunchOption.Top := WizardForm.RunList.Top;
-    LaunchOption.Width := ScaleX(240);
-    LaunchOption.Height := WizardForm.RunList.MinItemHeight;
-
-    ContextOption := TNewCheckBox.Create(WizardForm);
-    ContextOption.Parent := WizardForm.FinishedPage;
-    ContextOption.Caption := 'Add Open with Widno';
-    ContextOption.Checked := True;
-    ContextOption.Left := LaunchOption.Left;
-    ContextOption.Top := LaunchOption.Top + WizardForm.RunList.MinItemHeight;
-    ContextOption.Width := ScaleX(240);
-    ContextOption.Height := WizardForm.RunList.MinItemHeight;
-
-    DefaultAppsLabel := TNewStaticText.Create(WizardForm);
-    DefaultAppsLabel.Parent := WizardForm.FinishedPage;
-    DefaultAppsLabel.Caption := 'Use Widno by default:';
-    DefaultAppsLabel.AutoSize := False;
-    DefaultAppsLabel.WordWrap := True;
-
-    DefaultAppsButton := TNewButton.Create(WizardForm);
-    DefaultAppsButton.Parent := WizardForm.FinishedPage;
-    DefaultAppsButton.Caption := 'Windows Default Apps settings';
-    DefaultAppsButton.Width := ScaleX(300);
-    DefaultAppsButton.Height := ScaleY(24);
-    DefaultAppsButton.Left := WizardForm.FinishedLabel.Left;
-    DefaultAppsButton.OnClick := @DefaultAppsButtonClick;
-
-    DefaultAppsLabel.Left := WizardForm.FinishedLabel.Left;
-    DefaultAppsLabel.Top := WizardForm.RunList.Top +
-      WizardForm.RunList.MinItemHeight * 2 + ScaleY(8);
-    DefaultAppsLabel.Width := DefaultAppsButton.Width;
-    DefaultAppsLabel.Height := ScaleY(18);
-    DefaultAppsButton.Top := DefaultAppsLabel.Top + DefaultAppsLabel.Height +
-      ScaleY(8);
+    if not Assigned(LaunchOption) then
+      CreateFinishedPageControls;
+    WizardForm.CancelButton.Enabled := True;
   end;
 end;
 
-function NextButtonClick(CurPageID: Integer): Boolean;
+function ShouldRunItem(ItemIndex: Integer): Boolean;
 begin
-  Result := True;
-  if CurPageID = wpFinished then
-  begin
-    WizardForm.RunList.Checked[0] := LaunchOption.Checked;
-    WizardForm.RunList.Checked[1] := ContextOption.Checked;
+  if not Assigned(LaunchOption) then
+    CreateFinishedPageControls;
+  case ItemIndex of
+    0: Result := LaunchOption.Checked;
+    1: Result := ContextOption.Checked;
+  else
+    Result := True;
   end;
 end;
